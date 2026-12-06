@@ -1,9 +1,10 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from askdoc.contracts.documents import ListedDocument
 from askdoc.contracts.query import QueryMatch
 from askdoc.db.models import DocumentChunkEmbedding
 
@@ -41,6 +42,26 @@ class PgVectorStore:
         )
         self._session.execute(stmt)
         self._session.commit()
+
+    def list_documents(self, *, limit: int, offset: int) -> tuple[list[ListedDocument], int]:
+        documents = (
+            select(
+                DocumentChunkEmbedding.job_id.label("job_id"),
+                func.min(DocumentChunkEmbedding.file_name).label("file_name"),
+                func.min(DocumentChunkEmbedding.created_at).label("created_at"),
+            )
+            .group_by(DocumentChunkEmbedding.job_id)
+            .subquery()
+        )
+        total = self._session.scalar(select(func.count()).select_from(documents))
+        rows = self._session.execute(
+            select(documents)
+            .order_by(documents.c.created_at.desc(), documents.c.job_id.desc())
+            .limit(limit)
+            .offset(offset)
+        ).all()
+        items = [ListedDocument.model_validate(row._mapping) for row in rows]
+        return items, total or 0
 
     def search(self, *, query_embedding: list[float], top_k: int) -> list[QueryMatch]:
         distance = DocumentChunkEmbedding.embedding.cosine_distance(query_embedding)

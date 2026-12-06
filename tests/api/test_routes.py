@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from fastapi import FastAPI
@@ -8,6 +9,7 @@ from askdoc.api.routes import (
     get_ingest_document_use_case,
     get_query_documents_use_case,
     get_search_matches_use_case,
+    get_vector_store,
     router,
 )
 from askdoc.contracts.documents import IngestDocumentResponse
@@ -103,3 +105,80 @@ def test_ingest_route_returns_queued(mocker: MockerFixture) -> None:
     assert response.status_code == 202
     assert response.json()["status"] == "queued"
     use_case.execute.assert_awaited_once()
+
+
+def test_list_documents_route_defaults(mocker: MockerFixture) -> None:
+    app = _test_app()
+    store = mocker.Mock()
+    store.list_documents.return_value = ([], 0)
+    app.dependency_overrides[get_vector_store] = lambda: store
+
+    with TestClient(app) as client:
+        response = client.get("/api/askdoc/documents")
+
+    assert response.status_code == 200
+    assert response.json() == {"items": [], "total": 0, "limit": 20, "offset": 0}
+    store.list_documents.assert_called_once_with(limit=20, offset=0)
+
+
+def test_list_documents_route_serializes_document_item(mocker: MockerFixture) -> None:
+    app = _test_app()
+    store = mocker.Mock()
+    job_id = uuid4()
+    created_at = datetime(2026, 1, 1, tzinfo=UTC)
+    store.list_documents.return_value = (
+        [{"job_id": job_id, "file_name": "notes.txt", "created_at": created_at}],
+        1,
+    )
+    app.dependency_overrides[get_vector_store] = lambda: store
+
+    with TestClient(app) as client:
+        response = client.get("/api/askdoc/documents")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "items": [
+            {"job_id": str(job_id), "file_name": "notes.txt", "created_at": "2026-01-01T00:00:00Z"}
+        ],
+        "total": 1,
+        "limit": 20,
+        "offset": 0,
+    }
+
+
+def test_list_documents_route_passes_custom_pagination(mocker: MockerFixture) -> None:
+    app = _test_app()
+    store = mocker.Mock()
+    store.list_documents.return_value = ([], 42)
+    app.dependency_overrides[get_vector_store] = lambda: store
+
+    with TestClient(app) as client:
+        response = client.get("/api/askdoc/documents?limit=7&offset=14")
+
+    assert response.status_code == 200
+    assert response.json() == {"items": [], "total": 42, "limit": 7, "offset": 14}
+    store.list_documents.assert_called_once_with(limit=7, offset=14)
+
+
+def test_list_documents_route_rejects_invalid_pagination() -> None:
+    app = _test_app()
+
+    with TestClient(app) as client:
+        for params in ("limit=0", "limit=101", "offset=-1"):
+            response = client.get(f"/api/askdoc/documents?{params}")
+            assert response.status_code == 422
+
+
+def test_list_documents_route_accepts_pagination_boundaries(mocker: MockerFixture) -> None:
+    app = _test_app()
+    store = mocker.Mock()
+    store.list_documents.return_value = ([], 0)
+    app.dependency_overrides[get_vector_store] = lambda: store
+
+    with TestClient(app) as client:
+        lower = client.get("/api/askdoc/documents?limit=1&offset=0")
+        upper = client.get("/api/askdoc/documents?limit=100&offset=0")
+
+    assert lower.status_code == upper.status_code == 200
+    assert store.list_documents.call_args_list[0].kwargs == {"limit": 1, "offset": 0}
+    assert store.list_documents.call_args_list[1].kwargs == {"limit": 100, "offset": 0}

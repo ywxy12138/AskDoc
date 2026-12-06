@@ -1,10 +1,14 @@
 from collections.abc import Iterator
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
-from askdoc.contracts.documents import IngestDocumentRequest, IngestDocumentResponse
+from askdoc.contracts.documents import (
+    IngestDocumentRequest,
+    IngestDocumentResponse,
+    ListDocumentsResponse,
+)
 from askdoc.contracts.query import (
     QueryDocumentsRequest,
     QueryDocumentsResponse,
@@ -76,6 +80,16 @@ def get_query_documents_use_case(
     llm: Annotated[LlmClient, Depends(get_llm_client)],
 ) -> QueryDocumentsUseCase:
     return QueryDocumentsUseCase(search, llm)
+
+
+@router.get("/documents", response_model=ListDocumentsResponse)
+def list_documents(
+    store: Annotated[VectorStore, Depends(get_vector_store)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> ListDocumentsResponse:
+    items, total = store.list_documents(limit=limit, offset=offset)
+    return ListDocumentsResponse(items=items, total=total, limit=limit, offset=offset)
 
 
 @router.post(
