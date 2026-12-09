@@ -1,10 +1,14 @@
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
+
+# Strip before checking length so blank queries never reach embedding or retrieval.
+QueryText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
 class QueryDocumentsRequest(BaseModel):
-    query: str = Field(min_length=1)
+    query: QueryText
     top_k: int = Field(default=5, ge=1, le=50)
 
 
@@ -28,7 +32,7 @@ class QueryDocumentsResponse(BaseModel):
 class SearchMatchesRequest(BaseModel):
     """Retrieval-only request (no LLM generation)."""
 
-    query: str = Field(min_length=1)
+    query: QueryText
     top_k: int = Field(default=5, ge=1, le=50)
 
 

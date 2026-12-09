@@ -1,5 +1,6 @@
 from uuid import uuid4
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pytest_mock import MockerFixture
@@ -86,6 +87,62 @@ def test_search_matches_route_rejects_empty_query() -> None:
         response = client.post("/api/askdoc/search-matches", json={"query": "", "top_k": 1})
 
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize("query", ["", "   ", "\t\r\n", "\u2003\u00a0"])
+@pytest.mark.parametrize("retrieval_only", [False, True])
+def test_query_routes_reject_blank_queries_before_execution(
+    mocker: MockerFixture, query: str, retrieval_only: bool
+) -> None:
+    app = _test_app()
+    use_case = mocker.AsyncMock()
+    if retrieval_only:
+        endpoint = "/api/askdoc/search-matches"
+        dependency = get_search_matches_use_case
+        response = SearchMatchesResponse(query=query, matches=[])
+    else:
+        endpoint = "/api/askdoc/query"
+        dependency = get_query_documents_use_case
+        response = QueryDocumentsResponse(query=query, answer="stub", matches=[])
+    use_case.execute.return_value = response
+    app.dependency_overrides[dependency] = lambda: use_case
+
+    with TestClient(app) as client:
+        response = client.post(endpoint, json={"query": query, "top_k": 2})
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "query"]
+    use_case.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize("retrieval_only", [False, True])
+def test_query_routes_trim_queries_before_execution(
+    mocker: MockerFixture, retrieval_only: bool
+) -> None:
+    app = _test_app()
+    use_case = mocker.AsyncMock()
+    normalized = "Where are  embeddings?"
+    if retrieval_only:
+        endpoint = "/api/askdoc/search-matches"
+        dependency = get_search_matches_use_case
+        response = SearchMatchesResponse(query=normalized, matches=[])
+    else:
+        endpoint = "/api/askdoc/query"
+        dependency = get_query_documents_use_case
+        response = QueryDocumentsResponse(query=normalized, answer="stub", matches=[])
+    use_case.execute.return_value = response
+    app.dependency_overrides[dependency] = lambda: use_case
+
+    with TestClient(app) as client:
+        response = client.post(
+            endpoint, json={"query": f"\u2003\t {normalized} \r\n\u00a0", "top_k": 2}
+        )
+
+    assert response.status_code == 200
+    use_case.execute.assert_awaited_once()
+    request = use_case.execute.await_args.args[0]
+    assert request.query == normalized
+    assert request.top_k == 2
 
 
 def test_ingest_route_returns_queued(mocker: MockerFixture) -> None:

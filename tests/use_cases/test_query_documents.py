@@ -1,3 +1,4 @@
+import pytest
 from pytest_mock import MockerFixture
 
 from askdoc.contracts.query import QueryDocumentsRequest, QueryMatch, SearchMatchesRequest
@@ -5,8 +6,9 @@ from askdoc.use_cases.query_documents import QueryDocumentsUseCase
 from askdoc.use_cases.search_matches import SearchMatchesUseCase
 
 
+@pytest.mark.parametrize("query", ["Where are embeddings?", " \tWhere are embeddings?\r\n"])
 async def test_query_retrieves_then_generates(
-    mocker: MockerFixture, sample_match: QueryMatch
+    mocker: MockerFixture, sample_match: QueryMatch, query: str
 ) -> None:
     search = mocker.AsyncMock(spec=SearchMatchesUseCase)
     search.execute.return_value = mocker.Mock(matches=[sample_match])
@@ -14,7 +16,7 @@ async def test_query_retrieves_then_generates(
     llm.complete.return_value = "Embeddings live in Postgres."
     use_case = QueryDocumentsUseCase(search, llm)
 
-    response = await use_case.execute(QueryDocumentsRequest(query="Where are embeddings?", top_k=3))
+    response = await use_case.execute(QueryDocumentsRequest(query=query, top_k=3))
 
     assert response.query == "Where are embeddings?"
     assert response.answer == "Embeddings live in Postgres."
